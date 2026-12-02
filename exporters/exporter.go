@@ -362,24 +362,24 @@ func NewExporter(name, prefix, cloud string, disabledMetrics []string, endpointT
 	}
 
 	// In multi-cloud mode a single global --project-id cannot represent a
-	// different project per cloud. When it is not set, fall back to the project
-	// configured in this cloud's own clouds.yaml entry so each cloud is scoped
-	// to its own project (required for non-admin, self-scoped metrics). Prefer an
-	// explicit project_id; if only project_name is given, resolve the ID from the
-	// token's scoped project (works without admin).
+	// different project per cloud. When it is not set, scope each cloud to its
+	// own project (required for non-admin, self-scoped metrics) without requiring
+	// a project id to be configured anywhere. Prefer an explicit project_id from
+	// the cloud's clouds.yaml entry; otherwise resolve it directly from the
+	// token, which is already project-scoped for scoped credentials — including
+	// application credentials, which carry their own scope and expose no
+	// project_id/project_name. Admin credentials are still widened to all tenants
+	// later by EffectiveTenantID's capability probe.
 	if tenantID == "" && config.AuthInfo != nil {
-		switch {
-		case config.AuthInfo.ProjectID != "":
+		if config.AuthInfo.ProjectID != "" {
 			tenantID = config.AuthInfo.ProjectID
-		case config.AuthInfo.ProjectName != "":
-			if id, resolveErr := resolveScopedProjectID(clientV2.ProviderClient); resolveErr != nil {
-				logger.Warn("failed to resolve project name to ID from token", "cloud", cloud, "project_name", config.AuthInfo.ProjectName, "err", resolveErr)
-			} else {
-				tenantID = id
-			}
+		} else if id, resolveErr := resolveScopedProjectID(clientV2.ProviderClient); resolveErr != nil {
+			logger.Warn("failed to resolve scoped project ID from token", "cloud", cloud, "err", resolveErr)
+		} else if id != "" {
+			tenantID = id
 		}
 		if tenantID != "" {
-			logger.Info("Defaulting project ID from cloud config", "cloud", cloud, "project_id", tenantID)
+			logger.Info("Defaulting project ID from token scope", "cloud", cloud, "project_id", tenantID)
 		}
 	}
 

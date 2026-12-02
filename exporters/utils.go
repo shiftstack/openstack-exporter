@@ -259,18 +259,37 @@ func (exporter *BaseOpenStackExporter) EffectiveTenantID(ctx context.Context) st
 	return exporter.TenantID
 }
 
-// canListAllProjects reports whether the credentials can list all projects for
-// the configured domain, which is the signal that the exporter may run in
-// all-tenants (admin) mode.
+// canListAllProjects reports whether the credentials can enumerate projects
+// beyond their own, which is the signal that the exporter may run in all-tenants
+// (admin) mode. A self-scoped, non-admin user can often still call the project
+// list API successfully but only sees their own project; that must not be
+// mistaken for admin (e.g. Rackspace permits projects.List yet denies the
+// all_tenants/cross-project compute calls). The probe therefore inspects the
+// returned set and only treats the credentials as admin when they can see a
+// project other than the one they are scoped to.
 func (exporter *BaseOpenStackExporter) canListAllProjects(ctx context.Context) bool {
 	c, err := newIdentityV3ClientV2FromExporter(exporter, exporter.ServiceName)
 	if err != nil {
 		return false
 	}
-	if _, err := projects.List(c, projects.ListOpts{DomainID: exporter.DomainID}).AllPages(ctx); err != nil {
+	allPages, err := projects.List(c, projects.ListOpts{DomainID: exporter.DomainID}).AllPages(ctx)
+	if err != nil {
 		return false
 	}
-	return true
+	projectList, err := projects.ExtractProjects(allPages)
+	if err != nil {
+		return false
+	}
+	// Admins can enumerate projects beyond their own; a self-scoped user only
+	// ever sees their configured project. EffectiveTenantID guarantees
+	// exporter.TenantID is non-empty before this probe runs, so the comparison
+	// is meaningful.
+	for _, p := range projectList {
+		if p.ID != exporter.TenantID {
+			return true
+		}
+	}
+	return false
 }
 
 // GetProjects returns all projects for the configured domain or just the configured project.
